@@ -1,5 +1,6 @@
 import os
 import re
+import hmac
 from datetime import datetime
 
 import pandas as pd
@@ -27,6 +28,30 @@ def secret(name, default=""):
         return st.secrets.get(name, default)
     except Exception:
         return default
+
+
+def require_login():
+    """顯示登入頁；密碼可由 Streamlit Secrets 的 APP_PASSWORD 覆蓋。"""
+    if st.session_state.get("authenticated", False):
+        return
+
+    st.markdown("<div style='height:8vh'></div>", unsafe_allow_html=True)
+    left, center, right = st.columns([1, 1.15, 1])
+    with center:
+        with st.container(border=True):
+            st.markdown("## 🔐 會議紀錄研究站")
+            st.caption("請輸入密碼後繼續")
+            with st.form("login_form"):
+                entered = st.text_input("密碼", type="password", autocomplete="current-password")
+                submitted = st.form_submit_button("登入", use_container_width=True, type="primary")
+            if submitted:
+                expected = str(secret("APP_PASSWORD", "2026"))
+                if hmac.compare_digest(entered, expected):
+                    st.session_state["authenticated"] = True
+                    st.rerun()
+                else:
+                    st.error("密碼錯誤，請重新輸入。")
+    st.stop()
 
 
 def normalize_ticker(value):
@@ -147,16 +172,25 @@ def render_timeline(rows, cols):
 
 st.markdown("""
 <style>
+:root {color-scheme: light;}
+.stApp {background:#FFFDFC; color:#2A2421;}
 .block-container {padding-top: 2rem; max-width: 1280px;}
 [data-testid="stMetric"] {background:#fff8ef; border:1px solid #ead8c4; padding:14px; border-radius:12px;}
 h1,h2,h3 {letter-spacing:-0.02em;}
+button[kind="primary"], .stButton button {border-color:#A33A2B;}
 </style>
 """, unsafe_allow_html=True)
+
+require_login()
 
 st.title("📈 會議紀錄研究站")
 st.caption("搜尋個股與產業、彙整歷次會議，並追蹤最新變化")
 
 with st.sidebar:
+    if st.button("登出", use_container_width=True):
+        st.session_state["authenticated"] = False
+        st.rerun()
+    st.divider()
     st.header("資料來源")
     sheet_id = st.text_input("Google Sheet ID", value=secret("sheet_id", SHEET_ID))
     gid = st.text_input("工作表 GID（公開 Sheet）", value=secret("sheet_gid", DEFAULT_GID))
