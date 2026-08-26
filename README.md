@@ -2,6 +2,8 @@
 
 以 Google Sheet 作為即時資料來源的 Streamlit 網站，可依 Ticker（大盤為 `9999`）與產業關鍵字搜尋，產生跨期摘要並以新到舊時間軸呈現會議紀錄。
 
+網站預設登入密碼為 `2026`。部署後可在 Streamlit Secrets 加入 `APP_PASSWORD = "新密碼"`，不必修改程式即可換密碼。
+
 ## 本機啟動
 
 ```bash
@@ -27,15 +29,14 @@ streamlit run app.py
 
 ## AI 摘要
 
-在 Streamlit Secrets 設定 `OPENAI_API_KEY` 後，系統會整理過往到最新的變化、亮點、預估數字、產能及客戶合作。沒有 Key 時仍會顯示規則式基本摘要。
+在 Streamlit Secrets 設定 `GEMINI_API_KEY` 後，系統會透過 Gemini 整理過往到最新的變化、亮點、預估數字、產能及客戶合作。沒有 Key 時仍會顯示規則式基本摘要。
 
 ## 部署到 Streamlit Community Cloud
 
 1. 將本資料夾推送到 GitHub repository。
 2. 登入 Streamlit Community Cloud，建立 App 並選擇該 repository。
 3. Main file path 填入 `app.py`。
-4. 在 App Settings → Secrets 貼上 `.streamlit/secrets.toml.example` 所需設定。
+4. 在 App Settings → Secrets 貼上所需設定，例如 `GEMINI_API_KEY = "你的 Gemini API Key"`。
 5. Deploy。
 
 > 不要把真正的 `.streamlit/secrets.toml` 或 API Key 提交到 GitHub。
-

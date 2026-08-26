@@ -136,10 +136,10 @@ def fallback_summary(rows, cols):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def ai_summary(payload, api_key, model):
-    from openai import OpenAI
+def gemini_summary(payload, api_key, model):
+    from google import genai
 
-    client = OpenAI(api_key=api_key)
+    client = genai.Client(api_key=api_key)
     prompt = """你是台股研究助理。請只依據下列會議紀錄，用繁體中文整理：
 1. 從過往到最近的變化
 2. 最新亮點與風險
@@ -149,8 +149,8 @@ def ai_summary(payload, api_key, model):
 
 會議紀錄：
 """ + payload
-    response = client.responses.create(model=model, input=prompt)
-    return response.output_text
+    response = client.models.generate_content(model=model, contents=prompt)
+    return response.text
 
 
 def render_timeline(rows, cols):
@@ -269,8 +269,8 @@ if filtered.empty:
     st.stop()
 
 st.subheader(f"AI 重點摘要｜{company_label}")
-api_key = secret("OPENAI_API_KEY", os.getenv("OPENAI_API_KEY", ""))
-model = secret("OPENAI_MODEL", "gpt-5-mini")
+api_key = secret("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
+model = secret("GEMINI_MODEL", "gemini-3.1-flash-lite")
 payload_rows = filtered.copy()
 if detected["date"]:
     payload_rows["_date"] = parse_date(payload_rows[detected["date"]])
@@ -278,12 +278,12 @@ if detected["date"]:
 payload = "\n\n".join(
     f"日期：{row.get(detected['date'], '') if detected['date'] else ''}\n內容：{row.get(detected['content'], '')}"
     for _, row in payload_rows.head(50).iterrows()
-)
+)[:60000]
 with st.container(border=True):
     if api_key:
         try:
             with st.spinner("正在整理歷次變化…"):
-                st.markdown(ai_summary(payload, api_key, model))
+                st.markdown(gemini_summary(payload, api_key, model))
         except Exception as exc:
             st.warning("AI 摘要暫時無法使用，先顯示基本摘要。")
             st.markdown(fallback_summary(filtered, detected))
@@ -291,7 +291,7 @@ with st.container(border=True):
                 st.code(str(exc))
     else:
         st.markdown(fallback_summary(filtered, detected))
-        st.caption("在 Streamlit Secrets 加入 OPENAI_API_KEY 後，會自動改用 AI 產生跨期摘要。")
+        st.caption("在 Streamlit Secrets 加入 GEMINI_API_KEY 後，會自動改用 Gemini 產生跨期摘要。")
 
 st.subheader("會議時間軸｜新到舊")
 render_timeline(filtered, detected)
