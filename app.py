@@ -1,6 +1,7 @@
 import os
 import re
 import hmac
+import logging
 from datetime import datetime
 
 import pandas as pd
@@ -16,6 +17,7 @@ st.set_page_config(
 
 SHEET_ID = "185ZZVNKW072jXhso7rRmpIHDw0EnfjiRjtP3HEEiqSY"
 DEFAULT_GID = "598879592"
+LOGGER = logging.getLogger(__name__)
 
 ALIASES = {
     "date": ["日期", "會議日期", "date", "meeting date", "時間"],
@@ -141,7 +143,7 @@ def fallback_summary(rows, cols):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def gemini_summary(payload, api_key, model):
+def gemini_summary(payload, api_key, models):
     from google import genai
 
     client = genai.Client(api_key=api_key)
@@ -154,8 +156,24 @@ def gemini_summary(payload, api_key, model):
 
 會議紀錄：
 """ + payload
-    response = client.models.generate_content(model=model, contents=prompt)
-    return response.text
+    last_error = None
+    for model in models:
+        try:
+            response = client.models.generate_content(model=model, contents=prompt)
+            if response.text:
+                return response.text, model
+        except Exception as exc:
+            last_error = exc
+            error_text = str(exc).upper()
+            transient = any(code in error_text for code in (
+                "429", "500", "502", "503", "504", "UNAVAILABLE", "RESOURCE_EXHAUSTED"
+            ))
+            LOGGER.warning("Gemini model %s failed: %s", model, exc)
+            if not transient:
+                break
+    if last_error:
+        raise last_error
+    raise RuntimeError("Gemini 未回傳摘要內容")
 
 
 def render_timeline(rows, cols):
@@ -482,7 +500,13 @@ if filtered.empty:
 
 st.subheader(f"AI 重點摘要｜{company_label}")
 api_key = secret("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
-model = secret("GEMINI_MODEL", "gemini-3.1-flash-lite")
+preferred_model = secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
+model_candidates = tuple(dict.fromkeys([
+    preferred_model,
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+]))
 payload_rows = filtered.copy()
 if detected["date"]:
     payload_rows["_date"] = parse_date(payload_rows[detected["date"]])
@@ -495,12 +519,11 @@ with st.container(border=True):
     if api_key:
         try:
             with st.spinner("正在整理歷次變化…"):
-                st.markdown(gemini_summary(payload, api_key, model))
-        except Exception as exc:
-            st.warning("AI 摘要暫時無法使用，先顯示基本摘要。")
+                summary_text, _used_model = gemini_summary(payload, api_key, model_candidates)
+                st.markdown(summary_text)
+        except Exception:
+            st.info("Gemini 目前流量較高，已切換為基本摘要；稍後重新整理即可再次嘗試 AI 摘要。")
             st.markdown(fallback_summary(filtered, detected))
-            with st.expander("錯誤資訊"):
-                st.code(str(exc))
     else:
         st.markdown(fallback_summary(filtered, detected))
         st.caption("在 Streamlit Secrets 加入 GEMINI_API_KEY 後，會自動改用 Gemini 產生跨期摘要。")
