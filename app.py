@@ -137,7 +137,17 @@ def build_ai_records(rows, cols, single_company=False):
     if not single_company and ticker_col:
         prepared["_ticker"] = prepared[ticker_col].map(normalize_ticker)
         prepared = prepared[prepared["_ticker"].ne("")]
-        prepared = prepared.drop_duplicates("_ticker", keep="first").head(30)
+        # Homepage keeps multiple recent market-view records (9999) and one latest
+        # record per stock. This preserves the market narrative without mixing firms.
+        market_rows = prepared[prepared["_ticker"].eq("9999")].head(6)
+        stock_rows = (
+            prepared[prepared["_ticker"].ne("9999")]
+            .drop_duplicates("_ticker", keep="first")
+            .head(24)
+        )
+        prepared = pd.concat([market_rows, stock_rows]).sort_values(
+            "_date" if date_col else prepared.columns[0], ascending=False, na_position="last"
+        )
     else:
         prepared = prepared.head(50)
 
@@ -204,6 +214,7 @@ record_id、date、source、ticker、company、content。
 4. 每項結論都必須附 evidence，quote 必須是對應 record_id 內 content 的連續原文，不得改寫。
 5. 明確區分：原始紀錄陳述、會議預估、市場推測、AI跨期歸納。不得把預估寫成公司正式揭露。
 6. 若無法找到原文證據就不要輸出。使用繁體中文，最多輸出 12 項最重要結論。
+7. 如果輸入包含 ticker 9999，必須優先輸出 1～3 項「大盤觀點」，整理方向、風險、操作或市場敘事。
 
 會議紀錄 JSON：
 """ + payload
@@ -217,7 +228,7 @@ record_id、date、source、ticker、company、content。
                     "properties": {
                         "category": {
                             "type": "string",
-                            "enum": ["跨期變化", "最新亮點", "預估數字", "產能與合作", "風險"]
+                            "enum": ["大盤觀點", "跨期變化", "最新亮點", "預估數字", "產能與合作", "風險"]
                         },
                         "ticker": {"type": "string"},
                         "company": {"type": "string"},
@@ -302,7 +313,7 @@ def validate_ai_insights(result, records):
 
 
 def render_ai_insights(insights):
-    order = ["跨期變化", "最新亮點", "預估數字", "產能與合作", "風險"]
+    order = ["大盤觀點", "跨期變化", "最新亮點", "預估數字", "產能與合作", "風險"]
     for category in order:
         items = [item for item in insights if item.get("category") == category]
         if not items:
@@ -315,6 +326,31 @@ def render_ai_insights(insights):
                 for evidence in item["evidence"]:
                     st.caption(f"{evidence['date']}｜{evidence['source']}｜{evidence['ticker']} {evidence['company']}")
                     st.write(evidence["quote"])
+
+
+def ensure_market_insight(insights, records):
+    """Homepage must retain a sourced market view even if the model omits it."""
+    if any(item.get("category") == "大盤觀點" and item.get("ticker") == "9999" for item in insights):
+        return insights
+    market_record = next((record for record in records if record["ticker"] == "9999"), None)
+    if not market_record:
+        return insights
+    fallback_item = {
+        "category": "大盤觀點",
+        "ticker": market_record["ticker"],
+        "company": market_record["company"],
+        "claim_type": "原始紀錄陳述",
+        "summary": compact(market_record["content"], 260),
+        "evidence": [{
+            "record_id": market_record["record_id"],
+            "quote": market_record["content"],
+            "date": market_record["date"],
+            "source": market_record["source"],
+            "ticker": market_record["ticker"],
+            "company": market_record["company"],
+        }],
+    }
+    return [fallback_item, *insights]
 
 
 def render_timeline(rows, cols):
@@ -657,6 +693,7 @@ with st.container(border=True):
             with st.spinner("正在整理歷次變化…"):
                 summary_result, _used_model = gemini_summary(payload, api_key, model_candidates)
                 verified_insights = validate_ai_insights(summary_result, ai_records)
+                verified_insights = ensure_market_insight(verified_insights, ai_records)
                 if verified_insights:
                     render_ai_insights(verified_insights)
                     st.caption("所有顯示內容皆已通過 Ticker、公司與原文引句核對。")
