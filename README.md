@@ -31,6 +31,10 @@ streamlit run app.py
 
 在 Streamlit Secrets 設定 `GEMINI_API_KEY` 後，系統會透過 Gemini 整理過往到最新的變化、亮點、預估數字、產能及客戶合作。沒有 Key 時仍會顯示規則式基本摘要。
 
+預設優先使用 `gemini-3.5-flash-lite`；遇到暫時性流量或額度錯誤時，會自動改試其他 Flash-Lite 模型，全部不可用時才顯示基本摘要。
+
+AI 輸入會完整標記日期、來源、Ticker、公司與紀錄編號。輸出採結構化 JSON，網站會再次核對公司、Ticker 及逐字原文；沒有通過核對的 AI 結論不會顯示。多公司頁面僅整理每家公司最新一筆，個股頁面才進行跨期摘要，以避免不同公司的數字互相錯置。
+
 ## 部署到 Streamlit Community Cloud
 
 1. 將本資料夾推送到 GitHub repository。
