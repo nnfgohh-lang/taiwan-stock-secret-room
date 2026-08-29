@@ -7,7 +7,12 @@ import pandas as pd
 import streamlit as st
 
 
-st.set_page_config(page_title="會議紀錄研究站", page_icon="📈", layout="wide")
+st.set_page_config(
+    page_title="會議紀錄研究站",
+    page_icon="◫",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
 
 SHEET_ID = "185ZZVNKW072jXhso7rRmpIHDw0EnfjiRjtP3HEEiqSY"
 DEFAULT_GID = "598879592"
@@ -161,10 +166,12 @@ def render_timeline(rows, cols):
         view["_date"] = parse_date(view[date_col])
         view = view.sort_values("_date", ascending=False, na_position="last")
     for _, row in view.iterrows():
-        date_text = str(row.get(date_col, "日期未填")) if date_col else "日期未填"
+        raw_date = row.get(date_col, "日期未填") if date_col else "日期未填"
+        parsed_date = parse_date(pd.Series([raw_date])).iloc[0] if date_col else pd.NaT
+        date_text = parsed_date.strftime("%Y.%m.%d") if pd.notna(parsed_date) else str(raw_date)
         title = str(row.get(title_col, "會議紀錄")) if title_col else "會議紀錄"
         with st.container(border=True):
-            st.markdown(f"**{date_text}｜{title}**")
+            st.markdown(f"<span class='timeline-date'>{date_text}</span><span class='timeline-source'>{title}</span>", unsafe_allow_html=True)
             st.write(str(row.get(content_col, "")))
             if link_col and pd.notna(row.get(link_col)) and str(row.get(link_col)).startswith("http"):
                 st.link_button("開啟原始資料", str(row.get(link_col)))
@@ -172,19 +179,224 @@ def render_timeline(rows, cols):
 
 st.markdown("""
 <style>
-:root {color-scheme: light;}
-.stApp {background:#FFFDFC; color:#2A2421;}
-.block-container {padding-top: 2rem; max-width: 1280px;}
-[data-testid="stMetric"] {background:#fff8ef; border:1px solid #ead8c4; padding:14px; border-radius:12px;}
-h1,h2,h3 {letter-spacing:-0.02em;}
-button[kind="primary"], .stButton button {border-color:#A33A2B;}
+:root {
+    color-scheme: light;
+    --ink: #222827;
+    --ink-soft: #535D5C;
+    --muted: #707A79;
+    --canvas: #F2EEED;
+    --surface: #FAF8F6;
+    --surface-cool: #E3E7EA;
+    --line: rgba(57, 67, 66, .14);
+    --slate: #82898D;
+    --sand: #C0B0A2;
+    --clay: #8D6B61;
+    --clay-deep: #6F5048;
+    --sage: #A1B0AD;
+    --terracotta: #C39289;
+    --peach: #E1AA8D;
+}
+
+html, body, [class*="css"] {
+    font-family: Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+
+.stApp {
+    color: var(--ink);
+    background:
+        radial-gradient(circle at 88% 2%, rgba(161,176,173,.22), transparent 28rem),
+        radial-gradient(circle at 2% 34%, rgba(225,170,141,.12), transparent 24rem),
+        var(--canvas);
+}
+
+.block-container {
+    max-width: 1180px;
+    padding-top: 4rem;
+    padding-bottom: 7rem;
+}
+
+/* Global readable type */
+.stApp p, .stApp li, .stApp label, .stApp span, .stApp div {
+    color: var(--ink);
+}
+.stCaption, [data-testid="stCaptionContainer"] p {color: var(--muted) !important;}
+h1, h2, h3 {
+    color: var(--ink) !important;
+    letter-spacing: -.035em;
+    font-weight: 650 !important;
+}
+h2 {font-size: clamp(1.45rem, 2vw, 2rem) !important; margin-top: 3.5rem !important;}
+
+/* Hero */
+.research-hero {margin: 0 0 3.25rem; max-width: 860px;}
+.research-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: .55rem;
+    color: var(--clay-deep) !important;
+    font-size: .74rem;
+    font-weight: 750;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    margin-bottom: 1.1rem;
+}
+.research-eyebrow:before {
+    content: "";
+    width: 1.75rem;
+    height: 1px;
+    background: var(--clay);
+}
+.research-title {
+    margin: 0;
+    color: var(--ink) !important;
+    font-size: clamp(2.65rem, 6vw, 5rem);
+    line-height: .98;
+    letter-spacing: -.065em;
+    font-weight: 720;
+}
+.research-subtitle {
+    margin: 1.35rem 0 0;
+    color: var(--ink-soft) !important;
+    font-size: 1.02rem;
+    line-height: 1.8;
+    letter-spacing: .01em;
+}
+
+/* Inputs */
+[data-testid="stTextInput"] {margin-bottom: .35rem;}
+[data-testid="stTextInput"] label p,
+[data-testid="stSelectbox"] label p {
+    color: var(--ink-soft) !important;
+    font-size: .78rem !important;
+    font-weight: 700 !important;
+    letter-spacing: .08em;
+}
+[data-baseweb="input"] {
+    min-height: 3.6rem;
+    background: rgba(250,248,246,.92) !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 12px !important;
+    box-shadow: 0 8px 28px rgba(61,55,51,.035);
+    transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+[data-baseweb="input"]:focus-within {
+    border-color: var(--clay) !important;
+    box-shadow: 0 0 0 3px rgba(141,107,97,.12), 0 12px 34px rgba(61,55,51,.06) !important;
+    transform: translateY(-1px);
+}
+[data-baseweb="input"] input {
+    color: var(--ink) !important;
+    background: transparent !important;
+    caret-color: var(--clay-deep);
+    font-size: 1rem;
+}
+[data-baseweb="input"] input::placeholder {color: #89918F !important; opacity: 1;}
+[data-baseweb="input"] input::selection,
+.stApp p::selection,
+.stApp span::selection {background: var(--sand); color: #161A19;}
+
+/* Metrics */
+[data-testid="stMetric"] {
+    min-height: 9.4rem;
+    display: flex;
+    justify-content: space-between;
+    background: rgba(250,248,246,.82);
+    border: 1px solid var(--line);
+    padding: 1.45rem 1.55rem;
+    border-radius: 16px;
+    box-shadow: 0 14px 42px rgba(61,55,51,.035);
+}
+[data-testid="stMetricLabel"] p {
+    color: var(--muted) !important;
+    font-size: .76rem !important;
+    font-weight: 720 !important;
+    letter-spacing: .08em;
+}
+[data-testid="stMetricValue"] {
+    color: var(--ink) !important;
+    font-size: clamp(2rem, 3.8vw, 3.2rem) !important;
+    font-weight: 520 !important;
+    letter-spacing: -.045em;
+}
+
+/* Content cards and timeline */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: rgba(250,248,246,.78);
+    border: 1px solid var(--line) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 14px 40px rgba(61,55,51,.028);
+}
+[data-testid="stVerticalBlockBorderWrapper"] p {line-height: 1.82; color: #333A39 !important;}
+.timeline-date {
+    display: inline-flex;
+    padding: .28rem .65rem;
+    margin-right: .7rem;
+    border-radius: 999px;
+    background: var(--clay);
+    color: #FFF !important;
+    font-size: .73rem;
+    font-weight: 720;
+    letter-spacing: .05em;
+}
+.timeline-source {color: var(--ink) !important; font-size: .84rem; font-weight: 720;}
+
+/* Buttons */
+.stButton button, .stFormSubmitButton button, .stLinkButton a {
+    min-height: 2.75rem;
+    color: var(--ink) !important;
+    background: transparent !important;
+    border: 1px solid rgba(57,67,66,.24) !important;
+    border-radius: 10px !important;
+    font-weight: 680 !important;
+    transition: all .2s ease !important;
+}
+.stButton button:hover, .stFormSubmitButton button:hover, .stLinkButton a:hover {
+    color: #FFF !important;
+    background: var(--clay-deep) !important;
+    border-color: var(--clay-deep) !important;
+    transform: translateY(-1px);
+}
+.stButton button:hover p, .stFormSubmitButton button:hover p, .stLinkButton a:hover p {
+    color: #FFF !important;
+}
+button[kind="primary"] {
+    color: #FFF !important;
+    background: var(--clay-deep) !important;
+    border-color: var(--clay-deep) !important;
+}
+button[kind="primary"] p {color: #FFF !important;}
+
+/* Sidebar */
+[data-testid="stSidebar"] {background: #D6DCDB !important; border-right: 1px solid var(--line);}
+[data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] p, [data-testid="stSidebar"] label {color: var(--ink) !important;}
+[data-testid="stSidebar"] [data-baseweb="input"] {background: rgba(255,255,255,.62) !important;}
+[data-testid="collapsedControl"] button {background: rgba(250,248,246,.9) !important; border: 1px solid var(--line) !important;}
+
+/* Status states */
+[data-testid="stAlert"] {border-radius: 12px !important; border: 0 !important;}
+[data-testid="stAlert"] p {color: var(--ink) !important;}
+hr {border-color: var(--line) !important;}
+
+@media (max-width: 700px) {
+    .block-container {padding: 2.4rem 1.05rem 5rem;}
+    .research-hero {margin-bottom: 2.2rem;}
+    .research-title {font-size: 2.7rem;}
+    [data-testid="stMetric"] {min-height: 7rem; padding: 1rem 1.1rem;}
+    [data-testid="stMetricValue"] {font-size: 2rem !important;}
+}
 </style>
 """, unsafe_allow_html=True)
 
 require_login()
 
-st.title("📈 會議紀錄研究站")
-st.caption("搜尋個股與產業、彙整歷次會議，並追蹤最新變化")
+st.markdown("""
+<section class="research-hero">
+    <div class="research-eyebrow">Research Intelligence</div>
+    <h1 class="research-title">會議紀錄<br>研究站</h1>
+    <p class="research-subtitle">從歷次討論中看見變化。搜尋個股與產業，快速掌握市場敘事、營運趨勢與最新進展。</p>
+</section>
+""", unsafe_allow_html=True)
 
 with st.sidebar:
     if st.button("登出", use_container_width=True):
@@ -224,9 +436,9 @@ if not detected["content"]:
 
 c1, c2 = st.columns([1, 1])
 with c1:
-    ticker_query = st.text_input("搜尋 Ticker", placeholder="例如：2330；大盤請輸入 9999")
+    ticker_query = st.text_input("TICKER", placeholder="例如 2330；大盤請輸入 9999")
 with c2:
-    industry_query = st.text_input("搜尋產業關鍵字", placeholder="例如：半導體、伺服器、金融")
+    industry_query = st.text_input("產業關鍵字", placeholder="例如 半導體、伺服器、金融")
 
 filtered = df.copy()
 if ticker_query:

@@ -25,7 +25,7 @@ streamlit run app.py
 
 公開 Sheet：將共用權限設為「知道連結的任何人可查看」。程式每 60 秒重新抓取一次，也可按「立即重新整理」。
 
-私人 Sheet：建立 Google Cloud service account、啟用 Google Sheets API，並把 Sheet 分享給 service account 的 `client_email`。再依 `.streamlit/secrets.toml.example` 設定 secrets。
+私人 Sheet：建立 Google Cloud service account、啟用 Google Sheets API，並把 Sheet 分享給 service account 的 `client_email`，再到 Streamlit App Settings → Secrets 設定服務帳號。公開 Sheet 不需要這一步。
 
 ## AI 摘要
 
@@ -39,4 +39,4 @@ streamlit run app.py
 4. 在 App Settings → Secrets 貼上所需設定，例如 `GEMINI_API_KEY = "你的 Gemini API Key"`。
 5. Deploy。
 
-> 不要把真正的 `.streamlit/secrets.toml` 或 API Key 提交到 GitHub。
+> 不要把 API Key 或密碼提交到 GitHub；請一律放在 Streamlit App Settings → Secrets。
