@@ -3,6 +3,7 @@ import re
 import hmac
 import logging
 import json
+import html
 from datetime import datetime
 
 import pandas as pd
@@ -124,7 +125,7 @@ def compact(text, limit=340):
     return value if len(value) <= limit else value[:limit].rstrip() + "…"
 
 
-def build_ai_records(rows, cols, single_company=False):
+def build_ai_records(rows, cols, single_company=False, homepage=False):
     """Create explicit, attributable records for the model."""
     date_col, ticker_col = cols["date"], cols["ticker"]
     company_col, source_col, content_col = cols["company"], cols["title"], cols["content"]
@@ -133,21 +134,15 @@ def build_ai_records(rows, cols, single_company=False):
         prepared["_date"] = parse_date(prepared[date_col])
         prepared = prepared.sort_values("_date", ascending=False, na_position="last")
 
-    # Multi-company pages are a current snapshot, not a free-form synthesis of thousands of rows.
-    if not single_company and ticker_col:
+    if homepage and ticker_col:
+        prepared["_ticker"] = prepared[ticker_col].map(normalize_ticker)
+        # Homepage is intentionally a concise market briefing from the latest 3 meetings.
+        prepared = prepared[prepared["_ticker"].eq("9999")].head(3)
+    # Multi-company search pages are a current snapshot, not a synthesis of thousands of rows.
+    elif not single_company and ticker_col:
         prepared["_ticker"] = prepared[ticker_col].map(normalize_ticker)
         prepared = prepared[prepared["_ticker"].ne("")]
-        # Homepage keeps multiple recent market-view records (9999) and one latest
-        # record per stock. This preserves the market narrative without mixing firms.
-        market_rows = prepared[prepared["_ticker"].eq("9999")].head(6)
-        stock_rows = (
-            prepared[prepared["_ticker"].ne("9999")]
-            .drop_duplicates("_ticker", keep="first")
-            .head(24)
-        )
-        prepared = pd.concat([market_rows, stock_rows]).sort_values(
-            "_date" if date_col else prepared.columns[0], ascending=False, na_position="last"
-        )
+        prepared = prepared.drop_duplicates("_ticker", keep="first").head(30)
     else:
         prepared = prepared.head(50)
 
@@ -173,8 +168,12 @@ def fallback_summary(rows, cols):
     if date_col:
         ordered["_date"] = parse_date(ordered[date_col])
         ordered = ordered.sort_values("_date", ascending=False)
+    if len(ordered) > 3:
+        selected = pd.concat([ordered.head(3), ordered.tail(2)]).loc[lambda frame: ~frame.index.duplicated()]
+    else:
+        selected = ordered
     entries = []
-    for _, row in ordered.iterrows():
+    for _, row in selected.iterrows():
         content = compact(row.get(content_col, ""), 220)
         if not content:
             continue
@@ -191,12 +190,12 @@ def fallback_summary(rows, cols):
         return "目前沒有可摘要的會議內容。"
     latest = entries[:3]
     old = entries[-2:] if len(entries) > 3 else []
-    lines = [f"共整理 {len(rows)} 筆會議紀錄。", "\n近期重點："]
-    lines.extend(f"- {x}" for x in latest)
+    lines = [f"共整理 {len(rows)} 筆會議紀錄。", "\n**近期重點**"]
+    lines.extend(latest)
     if old:
-        lines.append("\n較早期脈絡：")
-        lines.extend(f"- {x}" for x in old)
-    return "\n".join(lines)
+        lines.append("\n**較早期脈絡**")
+        lines.extend(old)
+    return "\n\n".join(lines)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -213,8 +212,9 @@ record_id、date、source、ticker、company、content。
 3. 每項結論只能屬於一家公司；跨期變化可引用同一家公司的多筆紀錄。
 4. 每項結論都必須附 evidence，quote 必須是對應 record_id 內 content 的連續原文，不得改寫。
 5. 明確區分：原始紀錄陳述、會議預估、市場推測、AI跨期歸納。不得把預估寫成公司正式揭露。
-6. 若無法找到原文證據就不要輸出。使用繁體中文，最多輸出 12 項最重要結論。
+6. 若無法找到原文證據就不要輸出。使用繁體中文，最多輸出 10 項最重要結論。
 7. 如果輸入包含 ticker 9999，必須優先輸出 1～3 項「大盤觀點」，整理方向、風險、操作或市場敘事。
+8. 摘要內容聚焦公司或市場發生的轉變、近期營運亮點、EPS／營收／產能／客戶等關鍵數字，以及風險與待確認事項。
 
 會議紀錄 JSON：
 """ + payload
@@ -313,17 +313,38 @@ def validate_ai_insights(result, records):
 
 
 def render_ai_insights(insights):
-    order = ["大盤觀點", "跨期變化", "最新亮點", "預估數字", "產能與合作", "風險"]
-    for category in order:
-        items = [item for item in insights if item.get("category") == category]
+    unique_companies = {(item.get("ticker"), item.get("company")) for item in insights}
+    multi_company = len(unique_companies) > 1
+    sections = [
+        ("大盤觀點", ["大盤觀點"], "prose"),
+        ("公司發生的轉變", ["跨期變化"], "prose"),
+        ("近期營運亮點", ["最新亮點", "產能與合作"], "prose"),
+        ("EPS、產能與關鍵數字", ["預估數字"], "bullets"),
+        ("風險與待確認事項", ["風險"], "prose"),
+    ]
+    for title, categories, mode in sections:
+        items = [item for item in insights if item.get("category") in categories]
         if not items:
             continue
-        st.markdown(f"#### {category}")
+        st.markdown(f"### {title}")
+        paragraphs = []
         for item in items:
             identity = f"{item['ticker']} {item['company']}".strip()
-            st.markdown(f"**{identity}**　`{item['claim_type']}`  \n{item['summary']}")
-            with st.expander("查看原文依據"):
+            prefix = f"**{identity}**：" if multi_company else ""
+            claim = f"`{item['claim_type']}`"
+            paragraphs.append(f"{prefix}{item['summary']} {claim}")
+        if mode == "bullets":
+            st.markdown("\n".join(f"- {paragraph}" for paragraph in paragraphs))
+        else:
+            st.markdown("\n\n".join(paragraphs))
+        with st.expander(f"查看「{title}」原文依據"):
+            seen = set()
+            for item in items:
                 for evidence in item["evidence"]:
+                    key = (evidence["record_id"], evidence["quote"])
+                    if key in seen:
+                        continue
+                    seen.add(key)
                     st.caption(f"{evidence['date']}｜{evidence['source']}｜{evidence['ticker']} {evidence['company']}")
                     st.write(evidence["quote"])
 
@@ -522,6 +543,66 @@ h2 {font-size: clamp(1.45rem, 2vw, 2rem) !important; margin-top: 3.5rem !importa
     box-shadow: 0 14px 40px rgba(61,55,51,.028);
 }
 [data-testid="stVerticalBlockBorderWrapper"] p {line-height: 1.82; color: #333A39 !important;}
+.summary-heading {
+    margin-top: 4.5rem;
+    margin-bottom: 1.15rem;
+}
+.summary-heading .section-label,
+.history-divider .section-label {
+    color: var(--clay-deep) !important;
+    font-size: .7rem;
+    font-weight: 760;
+    letter-spacing: .17em;
+}
+.summary-heading h2,
+.history-divider h2 {
+    margin: .5rem 0 .45rem !important;
+    font-size: clamp(1.65rem, 2.6vw, 2.35rem) !important;
+}
+.summary-heading p,
+.history-divider p {
+    margin: 0;
+    color: var(--muted) !important;
+    font-size: .9rem;
+}
+.summary-marker {display: none;}
+[data-testid="stVerticalBlockBorderWrapper"]:has(.summary-marker) {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(145deg, rgba(227,231,234,.94), rgba(250,248,246,.9));
+    border: 1px solid rgba(111,80,72,.2) !important;
+    border-left: 4px solid var(--clay) !important;
+    padding: .55rem .4rem;
+    box-shadow: 0 20px 55px rgba(61,55,51,.055);
+}
+[data-testid="stVerticalBlockBorderWrapper"]:has(.summary-marker) h3 {
+    margin-top: 1.75rem !important;
+    color: var(--clay-deep) !important;
+    font-size: 1.05rem !important;
+    letter-spacing: -.01em;
+}
+[data-testid="stVerticalBlockBorderWrapper"]:has(.summary-marker) h3:first-of-type {
+    margin-top: .35rem !important;
+}
+[data-testid="stVerticalBlockBorderWrapper"]:has(.summary-marker) p {
+    font-size: .98rem;
+    line-height: 1.95;
+}
+.history-divider {
+    margin: 6rem 0 1.7rem;
+    padding-top: 2.35rem;
+    border-top: 1px solid rgba(57,67,66,.25);
+}
+.history-divider:before {
+    content: "";
+    display: block;
+    width: 4rem;
+    height: 3px;
+    margin-top: -2.5rem;
+    margin-bottom: 2rem;
+    background: var(--sage);
+    border-radius: 999px;
+}
 .timeline-date {
     display: inline-flex;
     padding: .28rem .65rem;
@@ -675,7 +756,14 @@ if filtered.empty:
     st.info("找不到符合條件的紀錄，請換一個 Ticker 或產業關鍵字。")
     st.stop()
 
-st.subheader(f"AI 重點摘要｜{company_label}")
+safe_company_label = html.escape(str(company_label))
+st.markdown(f"""
+<section class="summary-heading">
+    <span class="section-label">AI SYNTHESIS</span>
+    <h2>重點摘要｜{safe_company_label}</h2>
+    <p>聚焦跨期轉變、近期營運、關鍵數字與待確認風險。</p>
+</section>
+""", unsafe_allow_html=True)
 api_key = secret("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
 preferred_model = secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
 model_candidates = tuple(dict.fromkeys([
@@ -685,9 +773,18 @@ model_candidates = tuple(dict.fromkeys([
     "gemini-2.5-flash-lite",
 ]))
 single_company_scope = bool(ticker_query and detected["ticker"])
-ai_records = build_ai_records(filtered, detected, single_company=single_company_scope)
+homepage_scope = not ticker_query and not industry_query
+ai_records = build_ai_records(
+    filtered,
+    detected,
+    single_company=single_company_scope,
+    homepage=homepage_scope,
+)
 payload = json.dumps(ai_records, ensure_ascii=False)
 with st.container(border=True):
+    st.markdown("<div class='summary-marker'></div>", unsafe_allow_html=True)
+    if homepage_scope:
+        st.caption("首頁摘要範圍：最近 3 場大盤會議")
     if api_key:
         try:
             with st.spinner("正在整理歷次變化…"):
@@ -707,5 +804,19 @@ with st.container(border=True):
         st.markdown(fallback_summary(filtered, detected))
         st.caption("在 Streamlit Secrets 加入 GEMINI_API_KEY 後，會自動改用 Gemini 產生跨期摘要。")
 
-st.subheader("會議時間軸｜新到舊")
-render_timeline(filtered, detected)
+st.markdown("""
+<section class="history-divider">
+    <span class="section-label">SOURCE ARCHIVE</span>
+    <h2>歷史會議紀錄</h2>
+    <p>以下為原始會議內容，依日期由新到舊排列，與上方 AI 歸納分開呈現。</p>
+</section>
+""", unsafe_allow_html=True)
+timeline_rows = filtered
+if homepage_scope and len(filtered) > 50:
+    timeline_rows = filtered.copy()
+    if detected["date"]:
+        timeline_rows["_timeline_date"] = parse_date(timeline_rows[detected["date"]])
+        timeline_rows = timeline_rows.sort_values("_timeline_date", ascending=False, na_position="last")
+    timeline_rows = timeline_rows.head(50)
+    st.caption("首頁僅顯示最近 50 筆紀錄；搜尋 Ticker 或產業可查看完整相關歷史。")
+render_timeline(timeline_rows, detected)
